@@ -44,7 +44,7 @@
 #include "../ARM/ArmIRJit.h"
 #elif PPSSPP_ARCH(ARM64)
 #include "../ARM64/Arm64IRJit.h"
-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
+#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)  // wasm: no JIT, the IR interpreter
 #include "../x86/X64IRJit.h"
 #elif PPSSPP_ARCH(RISCV64)
 #include "../RiscV/RiscVJit.h"
@@ -98,7 +98,7 @@ namespace MIPSComp {
 		return new MIPSComp::ArmIRJit(mipsState);
 #elif PPSSPP_ARCH(ARM64)
 		return new MIPSComp::Arm64IRJit(mipsState);
-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
+#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)  // wasm: no JIT, the IR interpreter
 		return new MIPSComp::X64IRJit(mipsState);
 #elif PPSSPP_ARCH(RISCV64)
 		return new MIPSComp::RiscVJit(mipsState);

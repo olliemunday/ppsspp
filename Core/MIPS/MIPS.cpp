@@ -96,7 +96,7 @@ static inline void ARM32WriteFPSCR(u32 fpscr) {
 // to read the register. Our bits are cleared in it, in case a JIT's asm stub had already set them.
 // Only the CPU thread calls these.
 static bool g_hostModeSaved = false;
-#if PPSSPP_ARCH(SSE2)
+#if PPSSPP_ARCH(SSE2) && !defined(__EMSCRIPTEN__)  // wasm: no MXCSR, see the fallback
 static u32 g_savedHostMode;
 #elif PPSSPP_ARCH(ARM64)
 static u64 g_savedHostMode;
@@ -113,7 +113,7 @@ void ApplyHostRoundingMode(const MIPSState *mips) {
 	}
 	int rmode = fcr1Bits & 3;
 	bool ftz = (fcr1Bits & 0x01000000) != 0;
-#if PPSSPP_ARCH(SSE2)
+#if PPSSPP_ARCH(SSE2) && !defined(__EMSCRIPTEN__)  // wasm: no MXCSR, see the fallback
 	if (!g_hostModeSaved) {
 		g_savedHostMode = _mm_getcsr() & ~0xE040;
 		g_hostModeSaved = true;
@@ -163,7 +163,7 @@ void ApplyHostRoundingMode(const MIPSState *mips) {
 void RestoreHostRoundingMode(bool force) {
 	if (!g_hostModeSaved) {
 		if (force) {
-#if PPSSPP_ARCH(SSE2)
+#if PPSSPP_ARCH(SSE2) && !defined(__EMSCRIPTEN__)  // wasm: no MXCSR, see the fallback
 			_mm_setcsr(_mm_getcsr() & ~0xE040);
 #elif PPSSPP_ARCH(ARM64)
 			ARM64WriteFPCR(ARM64ReadFPCR() & ~(7 << 22));
@@ -176,7 +176,7 @@ void RestoreHostRoundingMode(bool force) {
 		return;
 	}
 	g_hostModeSaved = false;
-#if PPSSPP_ARCH(SSE2)
+#if PPSSPP_ARCH(SSE2) && !defined(__EMSCRIPTEN__)  // wasm: no MXCSR, see the fallback
 	_mm_setcsr(g_savedHostMode);
 #elif PPSSPP_ARCH(ARM64)
 	ARM64WriteFPCR(g_savedHostMode);

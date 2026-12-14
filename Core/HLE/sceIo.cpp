@@ -673,10 +673,16 @@ void __IoInit() {
 	memset(fds, 0, sizeof(fds));
 	g_fatmsOemValue = 0;
 
+#ifdef PPSSPP_NO_THREADS
+	// No IO thread: the manager runs its events on the CPU thread (AsyncIOManager's threadEnabled_ off).
+	ioManagerThreadEnabled = false;
+	ioManager.SetThreadEnabled(false);
+#else
 	ioManagerThreadEnabled = true;
 	ioManager.SetThreadEnabled(true);
 	Core_ListenLifecycle(&__IoWakeManager);
 	ioManagerThread = std::thread(&__IoManagerThread);
+#endif
 
 	__KernelRegisterWaitTypeFuncs(WAITTYPE_ASYNCIO, __IoAsyncBeginCallback, __IoAsyncEndCallback);
 
@@ -698,6 +704,9 @@ void __IoShutdown() {
 		ioManagerThread.join();
 		ioManager.Shutdown();
 	}
+#ifdef PPSSPP_NO_THREADS
+	ioManager.Shutdown();
+#endif
 
 	for (int i = 0; i < PSP_COUNT_FDS; ++i) {
 		asyncParams[i].op = IoAsyncOp::NONE;

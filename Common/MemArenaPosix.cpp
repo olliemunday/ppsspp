@@ -174,8 +174,14 @@ u8* MemArena::Find4GBBase() {
 		return hardcoded_ptr;
 	}
 #elif defined(NO_MMAP)
-    void* base = std::malloc(0x0A000000);
-    return static_cast<u8*>(base);
+	// No views: every view is just base + its (masked) address, so this must cover the whole masked
+	// range - with 64 MB of RAM (homebrew on a PSP-2000+) that reaches 0x0C000000, and a 32-bit
+	// MEMVIEW32_MASK lets accesses go up to 0x0FFFFFFF. Mirrors that aren't folded by the mask
+	// (VRAM's at 0x04200000...) are separate memory here. Kept for Reinit, which asks again.
+	static void *base = nullptr;
+	if (!base)
+		base = std::calloc(1, 0x10000000 + 0x10000);
+	return static_cast<u8*>(base);
 #else
 	// Keep the range reserved and map the views over it, so nothing else can be allocated in the gaps
 	// between them, or where a view is about to go (see MemArenaAndroid.cpp).

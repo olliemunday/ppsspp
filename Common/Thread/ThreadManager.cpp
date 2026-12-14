@@ -23,6 +23,13 @@
 const int MIN_IO_BLOCKING_THREADS = 4;
 static constexpr size_t TASK_PRIORITY_COUNT = (size_t)TaskPriority::COUNT;
 
+#ifdef PPSSPP_NO_THREADS
+static bool g_noThreadsInitialized = false;
+// Tasks run inline in EnqueueTask: always without pthreads; with them (PPSSPP_THREAD_POOL), when Init
+// was asked for no compute threads.
+static bool g_inlineTasks = true;
+#endif
+
 ThreadManager g_threadManager;
 
 struct GlobalThreadContext {
@@ -66,6 +73,10 @@ ThreadManager::~ThreadManager() {
 }
 
 void ThreadManager::Teardown() {
+#ifdef PPSSPP_NO_THREADS
+	g_noThreadsInitialized = false;
+	g_inlineTasks = true;
+#endif
 	for (TaskThreadContext *&threadCtx : global_->threads_) {
 		std::unique_lock<std::mutex> lock(threadCtx->mutex);
 		threadCtx->cancelled = true;
@@ -212,6 +223,28 @@ void ThreadManager::Init(int numRealCores, int numLogicalCoresPerCpu) {
 	const int numIOThreads = std::min(32, std::max(MIN_IO_BLOCKING_THREADS, numComputeThreads_) * 2);
 	numThreads_ = numComputeThreads_ + numIOThreads;
 
+#ifdef PPSSPP_NO_THREADS
+#ifdef PPSSPP_THREAD_POOL
+	// WebAssembly with pthreads: numRealCores is the number of compute (SoftGPU drawing) threads asked for
+	// (libretro.cpp, ppsspp_set_render_threads), 0 for none. One IO thread. They all come from Emscripten's
+	// pre-spawned pool (PTHREAD_POOL_SIZE, build-ppsspp-wasm.sh): a thread beyond it would only start once
+	// the emulator's thread yields to the event loop, which it never does.
+	if (numRealCores > 0) {
+		numComputeThreads_ = std::min(numRealCores, 7);
+		numThreads_ = numComputeThreads_ + 1;
+		g_inlineTasks = false;
+	} else
+#endif
+	{
+		// No threads to start: every task runs inline in EnqueueTask (one "looper thread" for ParallelRange).
+		numComputeThreads_ = 1;
+		numThreads_ = 0;
+		g_noThreadsInitialized = true;
+		g_inlineTasks = true;
+		INFO_LOG(Log::System, "ThreadManager::Init: no threads, tasks run inline");
+		return;
+	}
+#endif
 	INFO_LOG(Log::System, "ThreadManager::Init(compute threads: %d, all: %d)", numComputeThreads_, numThreads_);
 
 	for (int i = 0; i < numThreads_; i++) {
@@ -225,6 +258,14 @@ void ThreadManager::Init(int numRealCores, int numLogicalCoresPerCpu) {
 }
 
 void ThreadManager::EnqueueTask(Task *task) {
+#ifdef PPSSPP_NO_THREADS
+	// Dedicated threads too: they'd need a pool thread each.
+	if (g_inlineTasks || task->Type() == TaskType::DEDICATED_THREAD) {
+		task->Run();
+		task->Release();
+		return;
+	}
+#endif
 	if (task->Type() == TaskType::DEDICATED_THREAD) {
 		std::thread th([=](Task *task) {
 			SetCurrentThreadName("DedicatedThreadTask");
@@ -291,6 +332,13 @@ void ThreadManager::EnqueueTask(Task *task) {
 }
 
 void ThreadManager::EnqueueTaskOnThread(int threadNum, Task *task) {
+#ifdef PPSSPP_NO_THREADS
+	if (g_inlineTasks) {
+		task->Run();
+		task->Release();
+		return;
+	}
+#endif
 	_assert_msg_(task->Type() != TaskType::DEDICATED_THREAD, "Dedicated thread tasks can't be put on specific threads");
 
 	_assert_msg_(threadNum >= 0 && threadNum < (int)global_->threads_.size(), "Bad threadnum %d(/%d) or not initialized", threadNum, (int)global_->threads_.size());
@@ -309,5 +357,9 @@ int ThreadManager::GetNumLooperThreads() const {
 }
 
 bool ThreadManager::IsInitialized() const {
+#ifdef PPSSPP_NO_THREADS
+	if (g_inlineTasks)
+		return g_noThreadsInitialized;
+#endif
 	return !global_->threads_.empty();
 }

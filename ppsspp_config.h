@@ -148,3 +148,15 @@
 #if (PPSSPP_PLATFORM(MAC) || PPSSPP_PLATFORM(IOS)) && !defined(__LIBRETRO__)
 #define PPSSPP_API_METAL 1
 #endif
+
+// WebAssembly (Computeum's psp-emulation/vm build): the work of the core's helper threads runs inline on
+// the one thread (sceIo, the loader, ...), and the threaded options stay off. Without pthreads std::thread
+// can't start, so the ThreadManager runs its tasks inline too. With pthreads (-pthread, a pre-spawned pool:
+// the emulator's thread never yields to the browser to start one) only the ThreadManager's workers run,
+// for SoftGPU's drawing (PPSSPP_THREAD_POOL).
+#if defined(__EMSCRIPTEN__)
+#define PPSSPP_NO_THREADS 1
+#if defined(__EMSCRIPTEN_PTHREADS__)
+#define PPSSPP_THREAD_POOL 1
+#endif
+#endif

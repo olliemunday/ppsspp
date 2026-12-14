@@ -41,7 +41,7 @@ static inline Vec4F32 GetLightVec(const u32 lparams[12], int light) {
 static const float zAxis[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
 
 static inline Vec4<int> LightColorFactor(const Vec4<int> &expanded, const Vec4<int> &ones) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	return _mm_add_epi32(_mm_slli_epi32(expanded.ivec, 1), ones.ivec);
 #elif PPSSPP_ARCH(ARM64_NEON)
 	return vaddq_s32(vshlq_n_s32(expanded.ivec, 1), ones.ivec);
@@ -66,7 +66,7 @@ static inline Vec4F32 GELightTranslation(Vec4F32 lpos) {
 // Whether a color factor (2c + 1 per channel, see LightColorFactor) has any channel above zero. The alpha
 // lane is 1 (light colors have no alpha), so the sum is above 4 exactly then, and so is the maximum above 1.
 static inline bool IsLargerThanHalf(const Vec4<int> &v) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	__m128i add23 = _mm_add_epi32(v.ivec, _mm_shuffle_epi32(v.ivec, _MM_SHUFFLE(3, 2, 3, 2)));
 	__m128i add1 = _mm_add_epi32(add23, _mm_shuffle_epi32(add23, _MM_SHUFFLE(1, 1, 1, 1)));
 	return _mm_cvtsi128_si32(add1) > 4;
@@ -237,7 +237,7 @@ void GenerateLightST(VertexData &vertex, Vec4F32 modelpos, Vec4F32 worldnormal, 
 
 
 static inline void LightColorSum(Vec4<int> &sum, const Vec4<int> &src) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	sum.ivec = _mm_add_epi32(sum.ivec, src.ivec);
 #elif PPSSPP_ARCH(ARM64_NEON)
 	sum.ivec = vaddq_s32(sum.ivec, src.ivec);

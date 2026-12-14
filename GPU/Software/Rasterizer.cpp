@@ -48,8 +48,8 @@
 
 namespace Rasterizer {
 
-// Only OK on x64 where our stack is aligned
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+// Only OK on x64 where our stack is aligned (and on wasm, where __m128 is a v128 value with no alignment rule)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 static inline __m128 InterpolateF(const __m128 &c0, const __m128 &c1, const __m128 &c2, int w0, int w1, int w2, float wsum) {
 	__m128 v = _mm_mul_ps(c0, _mm_cvtepi32_ps(_mm_set1_epi32(w0)));
 	v = _mm_add_ps(v, _mm_mul_ps(c1, _mm_cvtepi32_ps(_mm_set1_epi32(w1))));
@@ -77,7 +77,7 @@ static inline int32x4_t InterpolateI(const int32x4_t &c0, const int32x4_t &c1, c
 // Not sure if that should be regarded as a bug or if casting to float is a valid fix.
 
 static inline Vec4<int> Interpolate(const Vec4<int> &c0, const Vec4<int> &c1, const Vec4<int> &c2, int w0, int w1, int w2, float wsum) {
-#if (defined(_M_SSE) || PPSSPP_ARCH(ARM64_NEON)) && !PPSSPP_ARCH(X86)
+#if (defined(_M_SSE) || PPSSPP_ARCH(ARM64_NEON)) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	return Vec4<int>(InterpolateI(c0.ivec, c1.ivec, c2.ivec, w0, w1, w2, wsum));
 #else
 	return ((c0.Cast<float>() * w0 + c1.Cast<float>() * w1 + c2.Cast<float>() * w2) * wsum).Cast<int>();
@@ -85,7 +85,7 @@ static inline Vec4<int> Interpolate(const Vec4<int> &c0, const Vec4<int> &c1, co
 }
 
 static inline Vec3<int> Interpolate(const Vec3<int> &c0, const Vec3<int> &c1, const Vec3<int> &c2, int w0, int w1, int w2, float wsum) {
-#if (defined(_M_SSE) || PPSSPP_ARCH(ARM64_NEON)) && !PPSSPP_ARCH(X86)
+#if (defined(_M_SSE) || PPSSPP_ARCH(ARM64_NEON)) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	return Vec3<int>(InterpolateI(c0.ivec, c1.ivec, c2.ivec, w0, w1, w2, wsum));
 #else
 	return ((c0.Cast<float>() * w0 + c1.Cast<float>() * w1 + c2.Cast<float>() * w2) * wsum).Cast<int>();
@@ -93,7 +93,7 @@ static inline Vec3<int> Interpolate(const Vec3<int> &c0, const Vec3<int> &c1, co
 }
 
 static inline Vec4<float> Interpolate(const float &c0, const float &c1, const float &c2, const Vec4<float> &w0, const Vec4<float> &w1, const Vec4<float> &w2, const Vec4<float> &wsum_recip) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	__m128 v = _mm_mul_ps(w0.vec, _mm_set1_ps(c0));
 	v = _mm_add_ps(v, _mm_mul_ps(w1.vec, _mm_set1_ps(c1)));
 	v = _mm_add_ps(v, _mm_mul_ps(w2.vec, _mm_set1_ps(c2)));
@@ -893,7 +893,7 @@ struct TriangleEdge {
 	Vec4<int> stepY;
 };
 
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 #if defined(__GNUC__) || defined(__clang__) || defined(__INTEL_COMPILER)
 [[gnu::target("sse4.1")]]
 #endif
@@ -939,7 +939,7 @@ Vec4<int> TriangleEdge<useSSE4>::Start(const ScreenCoords &v0, const ScreenCoord
 	stepX = Vec4<int>::AssignToAll(xf * SCREEN_SCALE_FACTOR * 4);
 	stepY = Vec4<int>::AssignToAll(yf * SCREEN_SCALE_FACTOR);
 
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	if constexpr (useSSE4)
 		return TriangleEdgeStartSSE4(initX.ivec, initY.ivec, xf, yf, c);
 #endif
@@ -948,7 +948,7 @@ Vec4<int> TriangleEdge<useSSE4>::Start(const ScreenCoords &v0, const ScreenCoord
 
 template <bool useSSE4>
 inline Vec4<int> TriangleEdge<useSSE4>::StepY(const Vec4<int> &w) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	return _mm_add_epi32(w.ivec, stepY.ivec);
 #elif PPSSPP_ARCH(ARM64_NEON)
 	return vaddq_s32(w.ivec, stepY.ivec);
@@ -957,7 +957,7 @@ inline Vec4<int> TriangleEdge<useSSE4>::StepY(const Vec4<int> &w) {
 #endif
 }
 
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 #if defined(__GNUC__) || defined(__clang__) || defined(__INTEL_COMPILER)
 [[gnu::target("sse4.1")]]
 #endif
@@ -968,7 +968,7 @@ static inline __m128i SOFTRAST_CALL StepTimesSSE4(__m128i w, __m128i step, int c
 
 template <bool useSSE4>
 inline Vec4<int> TriangleEdge<useSSE4>::StepXTimes(const Vec4<int> &w, int c) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	if constexpr (useSSE4)
 		return StepTimesSSE4(w.ivec, stepX.ivec, c);
 #elif PPSSPP_ARCH(ARM64_NEON)
@@ -977,7 +977,7 @@ inline Vec4<int> TriangleEdge<useSSE4>::StepXTimes(const Vec4<int> &w, int c) {
 	return w + stepX * c;
 }
 
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 #if defined(__GNUC__) || defined(__clang__) || defined(__INTEL_COMPILER)
 [[gnu::target("sse4.1")]]
 #endif
@@ -989,7 +989,7 @@ static inline bool SOFTRAST_CALL AnyMaskSSE4(__m128i mask) {
 
 template <bool useSSE4>
 static inline bool AnyMask(const Vec4<int> &mask) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	if constexpr (useSSE4) {
 		return AnyMaskSSE4(mask.ivec);
 	}
@@ -1005,7 +1005,7 @@ static inline bool AnyMask(const Vec4<int> &mask) {
 }
 
 static inline Vec4<float> EdgeRecip(const Vec4<int> &w0, const Vec4<int> &w1, const Vec4<int> &w2) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	__m128i wsum = _mm_add_epi32(w0.ivec, _mm_add_epi32(w1.ivec, w2.ivec));
 	// _mm_rcp_ps loses too much precision.
 	return _mm_div_ps(_mm_set1_ps(1.0f), _mm_cvtepi32_ps(wsum));

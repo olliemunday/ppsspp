@@ -139,6 +139,9 @@ void SetCurrentThreadName(const char *threadName) {
 	wchar_t buffer[256];
 	ConvertUTF8ToWString(buffer, ARRAY_SIZE(buffer), threadName);
 	SetThreadDescription(GetCurrentThread(), buffer);
+#elif defined(PPSSPP_NO_THREADS)
+	// The only thread: nothing to name (and no pthread_setname_np).
+	(void)threadName;
 #elif PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(LINUX)
 	pthread_setname_np(pthread_self(), threadName);
 #elif defined(__APPLE__)

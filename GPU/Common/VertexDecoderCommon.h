@@ -354,7 +354,7 @@ const char *GetStepFunctionName(StepFunction func);
 #define VERTEXDECODER_JIT_BACKEND ArmGen::ARMXCodeBlock
 #elif PPSSPP_ARCH(ARM64)
 #define VERTEXDECODER_JIT_BACKEND Arm64Gen::ARM64CodeBlock
-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
+#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)  // wasm: no JIT
 #define VERTEXDECODER_JIT_BACKEND Gen::XCodeBlock
 #elif PPSSPP_ARCH(RISCV64)
 #define VERTEXDECODER_JIT_BACKEND RiscVGen::RiscVCodeBlock
@@ -472,5 +472,6 @@ public:
 	}
 	void Clear() {}
 	bool IsInSpace(const u8 *ptr) const { return false; }
+	size_t GetSpaceLeft() const { return 1 << 20; }
 };
 #endif

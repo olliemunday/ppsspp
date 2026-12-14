@@ -277,8 +277,19 @@ else ifneq (,$(findstring armv,$(platform)))
 else ifeq ($(platform), emscripten)
 	TARGET_ARCH = wasm32
 	GLES = 1
-	TARGET := $(TARGET_NAME)_libretro_emscripten.bc
-	PLATCFLAGS += -msimd128 -msse3 -mssse3 -msse4.1 -pthread -D__EMSCRIPTEN__ -DNO_MMAP
+	TARGET := $(TARGET_NAME)_libretro_emscripten.a
+	# Computeum (psp-emulation/vm): no JIT (wasm can't run generated code), no pthreads unless
+	# EMSCRIPTEN_THREADS=1 (without them the core runs its threads' work inline, see
+	# PPSSPP_NO_THREADS in ppsspp_config.h), no mmap (Common/MemArenaPosix.cpp NO_MMAP path).
+	WITH_DYNAREC := 0
+	PLATCFLAGS += -msimd128 -msse3 -mssse3 -msse4.1 -D__EMSCRIPTEN__ -DNO_MMAP
+	# Saturating float-to-int (no range checks around each conversion, which SoftGPU does a lot of) and
+	# memory.copy/fill for memcpy/memset. Every browser with wasm SIMD has both. EMSCRIPTEN_WASM_FEATURES= drops them.
+	EMSCRIPTEN_WASM_FEATURES ?= -mnontrapping-fptoint -mbulk-memory
+	PLATCFLAGS += $(EMSCRIPTEN_WASM_FEATURES)
+	ifeq ($(EMSCRIPTEN_THREADS), 1)
+		PLATCFLAGS += -pthread
+	endif
 	PLATFORM_EXT = emscripten
 	STATIC_LINKING = 1
 
@@ -457,6 +468,15 @@ ifeq ($(GLEW_EGL),1)
 endif
 
 OBJECTS		+= $(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o) $(ASMFILES:.S=.o)
+
+ifeq ($(platform), emscripten)
+# Emscripten's socket headers have no SO_NOSIGPIPE (the ad hoc server's socket code expects it off Linux).
+# setsockopt just fails on the unknown option; there are no signals to suppress anyway.
+$(CORE_DIR)/ext/aemu_postoffice/server_cpp/native_socket_linux.o: CXXFLAGS += -DSO_NOSIGPIPE=0x1022
+$(CORE_DIR)/ext/aemu_postoffice/client/sock_impl_linux.o: CFLAGS += -DSO_NOSIGPIPE=0x1022
+# Without pthreads there is no pthread_setname_np; this file only uses __unix__ to pick it.
+$(CORE_DIR)/ext/aemu_postoffice/server_cpp/common.o: CXXFLAGS += -U__unix__
+endif
 
 ifeq (,$(findstring msvc,$(platform)))
 # No fused multiply-adds in CPU emulation unless written explicitly, so its float results are the

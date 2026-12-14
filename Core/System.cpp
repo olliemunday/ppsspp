@@ -100,7 +100,20 @@ CoreParameter g_CoreParameter;
 static FileLoader *g_loadedFile;
 // For background loading thread.
 static std::mutex loadingLock;
-static std::thread g_loadingThread;
+#ifdef PPSSPP_NO_THREADS
+// No threads: the loader runs to the end right where it's started, and PSP_InitUpdate "joins" it.
+struct InlineLoaderThread {
+	bool pending = false;
+	InlineLoaderThread() = default;
+	template <class F> explicit InlineLoaderThread(F &&f) : pending(true) { f(); }
+	bool joinable() const { return pending; }
+	void join() { pending = false; }
+};
+typedef InlineLoaderThread LoaderThread;
+#else
+typedef std::thread LoaderThread;
+#endif
+static LoaderThread g_loadingThread;
 
 bool g_coreCollectDebugStats = false;
 static int g_coreCollectDebugStatsCounter = 0;
@@ -863,7 +876,7 @@ bool PSP_InitStart(const CoreParameter &coreParam) {
 
 	Core_NotifyLifecycle(CoreLifecycle::STARTING);
 
-	g_loadingThread = std::thread([errorString]() {
+	g_loadingThread = LoaderThread([errorString]() {
 		SetCurrentThreadName("ExecLoader");
 
 		AndroidJNIThreadContext jniContext;

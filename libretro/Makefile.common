@@ -369,6 +369,8 @@ SOURCES_CXX += \
 
 ifeq ($(PLATFORM_EXT), android)
 COREFLAGS += -DHAVE_DLFCN_H
+else ifeq ($(PLATFORM_EXT), emscripten)
+# No getauxval/sys/auxv.h (and nothing for cpu_features to detect: FakeCPUDetect.cpp).
 else ifneq ($(PLATFORM_EXT), win32)
 COREFLAGS += -DHAVE_STRONG_GETAUXVAL
 endif
@@ -394,8 +396,10 @@ SOURCES_C += \
 	$(EXTDIR)/cpu_features/src/string_view.c
 
 ifneq ($(PLATFORM_EXT), win32)
+ifneq ($(PLATFORM_EXT), emscripten)
 SOURCES_C += \
 	$(EXTDIR)/cpu_features/src/hwcaps.c
+endif
 endif
 
 SOURCES_CXX += \

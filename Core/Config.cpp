@@ -524,6 +524,9 @@ static constexpr ConfigSetting generalSettings[] = {
 };
 
 static bool DefaultSasThread() {
+#ifdef PPSSPP_NO_THREADS
+	return false;
+#endif
 	return cpu_info.num_cores > 1;
 }
 

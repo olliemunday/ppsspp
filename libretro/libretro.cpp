@@ -39,6 +39,9 @@
 #include "Core/Config.h"
 #include "Core/ConfigValues.h"
 #include "Core/Core.h"
+#ifdef __EMSCRIPTEN__
+#include <unistd.h>  // write(), for the program's output
+#endif
 #include "Core/MIPS/MIPS.h"
 #include "Core/HLE/sceCtrl.h"
 #include "Core/HLE/sceUtility.h"
@@ -51,6 +54,9 @@
 #include "Core/HW/Display.h"
 #include "Core/CwCheat.h"
 #include "Core/ELF/ParamSFO.h"
+#include "Core/Util/PSARUnpack.h"
+#include <algorithm>
+#include "Common/File/FileUtil.h"
 
 #include "GPU/GPUState.h"
 #include "GPU/GPUCommon.h"
@@ -128,6 +134,10 @@ namespace Libretro
    static retro_log_printf_t log_cb;
 
    bool g_pendingBoot = false;
+#ifdef __EMSCRIPTEN__
+   std::string g_nandRootOverride;  // ppsspp_set_nand_root
+   int g_renderThreads = 4;         // ppsspp_set_render_threads (pthread builds only)
+#endif
    std::string g_bootErrorString;
 
    static bool detectVsyncSwapInterval = false;
@@ -431,6 +441,11 @@ void retro_set_environment(retro_environment_t cb)
 {
    environ_cb = cb;
 
+   // Power-on with no UMD is a real PSP boot: the frontend may call
+   // retro_load_game(NULL) and we start the XMB (if a firmware is installed in the NAND).
+   bool support_no_game = true;
+   environ_cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &support_no_game);
+
    bool option_categories = false;
    libretro_set_core_options(environ_cb, &option_categories);
    struct retro_core_options_update_display_callback update_display_cb;
@@ -577,7 +592,8 @@ static void check_variables(CoreParameter &coreParam)
          g_Config.iLanguage = PSP_SYSTEMPARAM_LANGUAGE_CHINESE_SIMPLIFIED;
    }
 
-#ifndef __EMSCRIPTEN__
+   // Computeum (wasm): upstream forced the plain interpreter on Emscripten. The IR interpreter works
+   // there too and is much faster, so the option applies (the frontend asks for "IR JIT").
    var.key = "ppsspp_cpu_core";
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
    {
@@ -595,9 +611,6 @@ static void check_variables(CoreParameter &coreParam)
        // to experiment in future iOS versions or something...
        g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
    }
-#else
-   g_Config.iCpuCore = (int)CPUCore::INTERPRETER;
-#endif
 
    var.key = "ppsspp_fast_memory";
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
@@ -1219,6 +1232,16 @@ void retro_init(void)
       log_callback_handle = g_logManager.AddExternalLogCallback(&RetroLogCallback, (void *)log_cb);
    }
 
+#ifdef __EMSCRIPTEN__
+   // Computeum (psp-emulation/vm): what the emulated program writes to stdout/stderr and the
+   // "emulator:" debug channel (pspautotests' output) goes to the host's stdout/stderr, as in headless.
+   Core_RegisterDebugOutputListeners([](DebugOutputChannel ch, std::string_view s) {
+      // write(), as fwrite is libretro VFS's here (file_stream_transforms.h).
+      ssize_t n = write(ch == DebugOutputChannel::StdErr ? 2 : 1, s.data(), s.size());
+      (void)n;
+   }, nullptr);
+#endif
+
    VsyncSwapIntervalReset();
 
    struct retro_input_descriptor desc[] = {
@@ -1312,10 +1335,19 @@ void retro_init(void)
    g_Config.bEnableNetworkChat = false;
    g_Config.bDiscordRichPresence = false;
    g_Config.nandRootDirectory = GetSysDirectory(PSPDirectories::DIRECTORY_NAND);
+#ifdef __EMSCRIPTEN__
+   if (!g_nandRootOverride.empty())
+      g_Config.nandRootDirectory = Path(g_nandRootOverride);
+#endif
 
    g_VFS.Register("", new DirectoryReader(retro_base_dir));
 
+#ifdef PPSSPP_THREAD_POOL
+   // WebAssembly with pthreads: the drawing threads asked for (0: inline), not the host's cores.
+   g_threadManager.Init(g_renderThreads, 1);
+#else
    g_threadManager.Init(cpu_info.num_cores, cpu_info.logical_cpu_count);
+#endif
 
    init_output_audio_buffer(2048);
 }
@@ -1435,11 +1467,39 @@ namespace Libretro {
       }
 
       PSP_RunLoopWhileState();
+
+      // The XMB starting a game, or a game returning to the XMB, stops the CPU and
+      // leaves a boot request. Shut this session down and start the requested one.
+      BootRequest request;
+      if (coreState == CORE_POWERDOWN && PSP_TakeBootRequest(&request)) {
+         if (gpu)
+            gpu->EndHostFrame();
+         if (draw) {
+            draw->EndFrame();
+            draw->Present(Draw::PresentMode::FIFO);
+         }
+         INFO_LOG(Log::Boot, "Boot request: %s", request.fileToStart.c_str());
+         PSP_Shutdown(true);
+         request.ApplyTo(&PSP_CoreParameter());
+         g_pendingBoot = PSP_InitStart(PSP_CoreParameter());
+         if (!g_pendingBoot)
+            ERROR_LOG(Log::Boot, "Failed to reboot into %s", request.fileToStart.c_str());
+         return;
+      }
+
+#ifdef __EMSCRIPTEN__
+      // Computeum (psp-emulation/vm): the program exited (sceKernelExitGame stops the core), so let
+      // the frontend know - a pspautotests run ends here.
+      if (coreState == CORE_POWERDOWN)
+         environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
+#endif
       switch (coreState) {
       case CORE_NEXTFRAME:
-      case CORE_POWERDOWN:
-         // Reached the end of the frame while running at full blast, all good. Set back to running for the next frame
+         // Reached the end of the frame while running. Set back to running for the next frame.
          coreState = CORE_RUNNING_CPU;
+         break;
+      case CORE_POWERDOWN:
+         // Stopped with nothing else to boot. Leave it stopped.
          break;
       default:
          // We're not handling the various states used for debugging in the libretro port.
@@ -1566,6 +1626,100 @@ namespace Libretro {
 
 } // namespace Libretro
 
+// Official firmware lives in the NAND (g_Config.nandRootDirectory, by default
+// <save>/PSP/NAND), as in the standalone app: flash0/vsh/module/vshmain.prx is the XMB.
+static Path XmbMainPath() {
+   return g_Config.nandRootDirectory / "flash0/vsh/module/vshmain.prx";
+}
+
+static bool IsUmdImage(const Path &path) {
+   std::string ext = path.GetFileExtension();
+   std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)tolower(c); });
+   return ext == ".iso" || ext == ".cso" || ext == ".chd";
+}
+
+// No content, or a UMD image while a firmware is installed, boots the XMB the way a PSP does,
+// with the disc in the drive for the XMB to launch. Loose ELF/PBP/PRX boot directly, and so
+// does a UMD image when there is no firmware (HLE, as before).
+static bool ChooseBootTarget(const char *contentPath, CoreParameter &coreParam) {
+   coreParam.mountIso.clear();
+   coreParam.umdAutoboot.reset();
+   const bool haveXmb = File::Exists(XmbMainPath());
+
+   if (!contentPath || !contentPath[0]) {
+      coreParam.fileToStart = XmbMainPath();
+   } else {
+      Path content(contentPath);
+      if (IsUmdImage(content) && haveXmb) {
+         coreParam.fileToStart = XmbMainPath();
+         coreParam.mountIso = content;
+      } else {
+         coreParam.fileToStart = content;
+      }
+   }
+
+   if (coreParam.fileToStart == XmbMainPath()) {
+      if (!haveXmb) {
+         ERROR_LOG(Log::Boot, "PSP firmware is not installed, so the XMB cannot boot. "
+            "Install an updater's firmware into %s", g_Config.nandRootDirectory.c_str());
+         return false;
+      }
+      // As headless does: the registry's category_version the installed firmware's shell expects
+      // (the app keeps it in its config; left at 1, every boot reruns the registry upgrade).
+      InstalledFirmwareInfo firmware;
+      ReadInstalledFirmwareInfo(g_Config.nandRootDirectory, &firmware, false);
+      g_Config.iSceRegCategoryVersion = SceRegCategoryVersionForFirmware(firmware.version);
+      INFO_LOG(Log::Boot, "Booting the XMB of firmware %s", firmware.version.c_str());
+      return true;
+   }
+   if (!File::Exists(coreParam.fileToStart) && !File::Exists(Path(contentPath))) {
+      // Content may also come through the frontend's VFS, so this is only a warning.
+      WARN_LOG(Log::Boot, "Content not found on the file system: %s", coreParam.fileToStart.c_str());
+   }
+   return true;
+}
+
+#ifdef __EMSCRIPTEN__
+// Computeum (psp-emulation/vm) frontend API.
+
+// Where flash0/flash1 live. Call before retro_init.
+// SoftGPU drawing threads (ThreadManager compute threads), before retro_init. 0 draws on the emulation thread.
+// Only the pthread build has threads; the single-threaded build ignores it.
+extern "C" void ppsspp_set_render_threads(int n) {
+   g_renderThreads = n < 0 ? 0 : n;
+}
+
+extern "C" void ppsspp_set_nand_root(const char *dir) {
+   g_nandRootOverride = dir ? dir : "";
+   if (!g_nandRootOverride.empty())
+      g_Config.nandRootDirectory = Path(g_nandRootOverride);
+}
+
+// Installs the firmware in an official updater (EBOOT.PBP, DATA.BIN or a disc image) into the NAND,
+// as the app's InstallUpdateScreen does (InstallFirmware: staging dir, flash1/vsh/theme, .nomedia),
+// synchronously. Call after retro_init. Returns the number of files written, or -1 (msg says why).
+extern "C" int ppsspp_install_firmware(const char *updater, char *msg, int msgSize) {
+   PSARUnpackOptions options;
+   options.model = EmulatedModelGeneration();
+   PSARUnpackStats stats;
+   std::string error;
+   File::CreateFullPath(g_Config.nandRootDirectory);
+   const bool ok = InstallFirmware(Path(updater), g_Config.nandRootDirectory, options, &stats, &error);
+   if (msg && msgSize > 0)
+      snprintf(msg, msgSize, "%s", ok ? stats.firmwareVersion.c_str() : error.c_str());
+   return ok ? stats.written : -1;
+}
+
+// The installed firmware's version ("6.61"), or "" if there is no bootable XMB.
+extern "C" int ppsspp_installed_firmware(char *version, int size) {
+   InstalledFirmwareInfo info;
+   ReadInstalledFirmwareInfo(g_Config.nandRootDirectory, &info, false);
+   if (version && size > 0)
+      snprintf(version, size, "%s", info.hasVsh ? info.version.c_str() : "");
+   return info.hasVsh ? 1 : 0;
+}
+#endif
+
 static void retro_check_backend(void) {
    struct retro_variable var = {0};
 
@@ -1591,6 +1745,10 @@ bool retro_load_game(const struct retro_game_info *game) {
       return false;
    }
 
+   CoreParameter bootTarget = {};
+   if (!ChooseBootTarget(game ? game->path : nullptr, bootTarget))
+      return false;
+
    retro_check_backend();
 
    ctx       = LibretroGraphicsContext::CreateGraphicsContext();
@@ -1608,7 +1766,10 @@ bool retro_load_game(const struct retro_game_info *game) {
 
    CoreParameter coreParam   = {};
    coreParam.enableSound     = true;
-   coreParam.fileToStart     = Path(game->path);
+   coreParam.fileToStart     = bootTarget.fileToStart;
+   coreParam.mountIso        = bootTarget.mountIso;
+   coreParam.umdAutoboot     = bootTarget.umdAutoboot;
+   coreParam.nandRoot        = g_Config.nandRootDirectory;
    coreParam.startBreak      = false;
    coreParam.headLess        = true;  // really?
    coreParam.graphicsContext = ctx;
@@ -2114,6 +2275,8 @@ bool System_GetPropertyBool(SystemProperty prop) {
 #if PPSSPP_PLATFORM(IOS)
       bool can_jit;
       return (environ_cb(RETRO_ENVIRONMENT_GET_JIT_CAPABLE, &can_jit) && can_jit);
+#elif defined(__EMSCRIPTEN__)
+      return false;  // wasm can't run generated native code: "JIT" falls back to the IR interpreter
 #else
       return true;
 #endif

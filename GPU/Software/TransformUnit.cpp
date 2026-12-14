@@ -587,7 +587,7 @@ static inline __m128 Dot43SSE4(__m128 a, __m128 b) {
 #endif
 
 static inline float Dot43(const Vec4f &a, const Vec3f &b) {
-#if defined(_M_SSE) && !PPSSPP_ARCH(X86)
+#if defined(_M_SSE) && (!PPSSPP_ARCH(X86) || defined(__EMSCRIPTEN__))
 	if (cpu_info.bSSE4_1)
 		return _mm_cvtss_f32(Dot43SSE4(a.vec, b.vec));
 #elif PPSSPP_ARCH(ARM64_NEON)

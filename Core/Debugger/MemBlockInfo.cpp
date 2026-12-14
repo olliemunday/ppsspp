@@ -564,11 +564,15 @@ void NotifyMemInfoPC(MemBlockFlags flags, uint32_t start, uint32_t size, uint32_
 	}
 
 	if (needFlush) {
+#ifdef PPSSPP_NO_THREADS
+		FlushPendingMemInfo();  // No flush thread: do it here.
+#else
 		{
 			std::lock_guard<std::mutex> guard(flushLock);
 			flushThreadPending = true;
 		}
 		flushCond.notify_one();
+#endif
 	}
 
 	if (!(flags & MemBlockFlags::SKIP_MEMCHECK)) {
@@ -621,11 +625,15 @@ void NotifyMemInfoCopy(uint32_t destPtr, uint32_t srcPtr, uint32_t size, const c
 	}
 
 	if (needsFlush) {
+#ifdef PPSSPP_NO_THREADS
+		FlushPendingMemInfo();  // No flush thread: do it here.
+#else
 		{
 			std::lock_guard<std::mutex> guard(flushLock);
 			flushThreadPending = true;
 		}
 		flushCond.notify_one();
+#endif
 	}
 }
 
@@ -767,9 +775,13 @@ void MemBlockInfoInit() {
 	pendingNotifyMinAddr2 = 0xFFFFFFFF;
 	pendingNotifyMaxAddr2 = 0;
 
-	flushThreadRunning = true;
 	flushThreadPending = false;
+#ifdef PPSSPP_NO_THREADS
+	flushThreadRunning = false;
+#else
+	flushThreadRunning = true;
 	flushThread = std::thread(&FlushMemInfoThread);
+#endif
 }
 
 void MemBlockInfoShutdown() {
@@ -789,7 +801,8 @@ void MemBlockInfoShutdown() {
 		flushThreadPending = true;
 	}
 	flushCond.notify_one();
-	flushThread.join();
+	if (flushThread.joinable())
+		flushThread.join();
 }
 
 void MemBlockInfoDoState(PointerWrap &p) {

@@ -901,9 +901,12 @@ bool UnpackPSAR(const u8 *psar, size_t psarSize, const Path &outputDir, const PS
 	std::map<int, std::map<std::string, std::string>> namesByModel;
 
 	std::unique_ptr<NewFileWriter> newFileWriter;
+#ifndef PPSSPP_NO_THREADS
+	// Without threads (the single-threaded wasm build) files are written inline, the checked way.
 	if (options.outputDirIsEmpty && !options.listOnly) {
 		newFileWriter.reset(new NewFileWriter(stats));
 	}
+#endif
 	INFO_LOG(Log::Loader, "Resolving names against model %s", PSPModelGenerationToString(options.model));
 
 	while (true) {
